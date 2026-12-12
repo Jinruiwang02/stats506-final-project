@@ -1,0 +1,142 @@
+---
+title: "Regional Dependence and Finite-Sample Cluster Inference in Loan-Level Regressions"
+author: "Jinrui Wang"
+subtitle: "STATS 506 Final Project | Code: https://github.com/Jinruiwang02/stats506-final-project"
+format:
+  pdf:
+    documentclass: article
+    geometry:
+      - margin=0.8in
+    fontsize: 10pt
+    linestretch: 1.08
+    number-sections: true
+    colorlinks: true
+    keep-tex: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: load-summary
+if (!file.exists("results/summary.csv")) {
+  source("run_analysis.R")
+}
+s <- read.csv("results/summary.csv", stringsAsFactors = FALSE)
+options(skip_figure_export = TRUE)
+source("R/figures.R")
+
+pct <- function(x) sprintf("%.2f%%", 100 * x)
+num <- function(x, d = 3) sprintf(paste0("%.", d, "f"), x)
+cell <- function(G, m, rho, method) {
+  s[s$G == G & s$m == m & s$rho == rho & s$method == method, ]
+}
+
+# Precompute inline numbers dynamically from results/summary.csv
+ols_hc3_r0 <- s[s$rho == 0 & s$method %in% c("OLS", "HC3"), ]
+ols_hc3_r01_m100 <- s[s$rho == 0.1 & s$m == 100 & s$method %in% c("OLS", "HC3"), ]
+ols_hc3_r03_m100 <- s[s$rho == 0.3 & s$m == 100 & s$method %in% c("OLS", "HC3"), ]
+
+cr1_g10 <- s[s$G == 10 & s$method == "CR1", ]
+cr1_g20 <- s[s$G == 20 & s$method == "CR1", ]
+cr1_g100 <- s[s$G == 100 & s$method == "CR1", ]
+
+cr3_g10 <- s[s$G == 10 & s$method == "CR3", ]
+cr3_g20 <- s[s$G == 20 & s$method == "CR3", ]
+cr3_g100 <- s[s$G == 100 & s$method == "CR3", ]
+
+cr1_g20_m100_r0 <- cell(20, 100, 0, "CR1")
+cr3_g20_m100_r0 <- cell(20, 100, 0, "CR3")
+cr1_g20_m100_r03 <- cell(20, 100, 0.3, "CR1")
+cr3_g20_m100_r03 <- cell(20, 100, 0.3, "CR3")
+cr1_g100_m20_r03 <- cell(100, 20, 0.3, "CR1")
+cr3_g100_m20_r03 <- cell(100, 20, 0.3, "CR3")
+
+ols_g100_m100_r03 <- cell(100, 100, 0.3, "OLS")
+moulton_emp <- ols_g100_m100_r03$empirical_sd / ols_g100_m100_r03$mean_se
+moulton_theory <- sqrt(1 + 99 * 0.3)
+```
+
+# Introduction
+
+Empirical credit studies frequently regress loan-level outcomes, such as interest rate spreads, on regional variables like local climate risk or economic conditions. Because loans originated in the same region share unobserved macroeconomic and environmental shocks, thousands of loan records do not provide thousands of independent observations. Ignoring within-region error correlation understates sampling variability, and heteroskedasticity-robust standard errors do not correct for dependence across observations within a cluster (Cameron and Miller, 2015).
+
+Although cluster-robust standard errors (CR1) are the standard default in applied work, they are only asymptotically valid as the number of clusters $G$ grows. When $G$ is modest and the regressor of interest varies strictly at the cluster level, high-leverage clusters can pull down ordinary least squares (OLS) residuals and bias CR1 standard errors downward (MacKinnon, Nielsen, and Webb, 2023). Using a Monte Carlo study motivated by regional lending regressions, this report examines how the number of regions $G$, loans per region $m$, and within-region error correlation $\rho$ affect hypothesis testing and confidence intervals under four inference procedures: conventional OLS, HC3, standard cluster-robust CR1, and leave-one-cluster-out jackknife CR3.
+
+# Simulation Design and Methods
+
+For loan $i \in \{1, \dots, m\}$ in region $g \in \{1, \dots, G\}$, outcomes are generated from
+$$
+y_{ig} = 1 + \beta z_g + 0.5 x_{ig} + u_{ig}, \qquad
+u_{ig} = \sqrt{\rho}\,a_g + \sqrt{1 - \rho}\,\varepsilon_{ig}, \qquad \beta = 0,
+$$
+where regional risk $z_g$, borrower covariate $x_{ig}$, regional shock $a_g$, and idiosyncratic error $\varepsilon_{ig}$ are mutually independent standard normal variables. Both $z_g$ and $a_g$ are constant within region $g$, giving $\operatorname{Var}(u_{ig}) = 1$ and intraclass correlation $\operatorname{Corr}(u_{ig}, u_{jg}) = \rho$ for $i \ne j$. All regressors and errors are redrawn in every replication.
+
+The simulation grid crosses $G \in \{10, 20, 50, 100\}$, $m \in \{20, 100\}$, and $\rho \in \{0, 0.1, 0.3\}$, yielding 24 scenarios with total sample sizes $n = Gm$ between 200 and 10,000. Each scenario runs $B = 2{,}000$ independent replications (48,000 simulated datasets in total). Each dataset is fitted by OLS on an intercept, $z_g$, and $x_{ig}$, so all four procedures share the same point estimate $\hat{\beta}$ and differ only in their variance estimator and reference $t$-distribution:
+
+- **OLS**: conventional homoskedastic variance $\hat{\sigma}^2 (X'X)^{-1}$ with $t_{n-3}$ critical values.
+- **HC3**: observation-level sandwich variance using $e_{ig}^2 / (1 - h_{ig})^2$, where $h_{ig}$ is leverage, with $t_{n-3}$ critical values.
+- **CR1**: standard cluster-robust variance summing score vectors within each region and scaling by $\frac{G}{G-1}\frac{n-1}{n-3}$ (matching `sandwich::vcovCL(type = "HC1", cadjust = TRUE)`; Zeileis, Köll, and Graham, 2020), with $t_{G-1}$ critical values.
+- **CR3**: leave-one-cluster-out jackknife variance $\frac{G-1}{G}\sum_{g=1}^{G}(\hat{\beta}_{(-g)} - \hat{\beta})^2$ (CV3 in MacKinnon et al., 2023), which adjusts for cluster-level leverage by omitting each region in turn, with $t_{G-1}$ critical values.
+
+All custom formulas were independently verified in R against `lm()` and `sandwich` across the parameter grid to machine precision ($< 10^{-10}$).
+
+# Results
+
+Because $\beta = 0$ in every scenario, the empirical rejection rate of a two-sided 5% test measures Type I error, and empirical 95% confidence interval coverage equals $1 - \hat{p}$. With $B = 2{,}000$, the Monte Carlo standard error $\sqrt{\hat{p}(1-\hat{p})/B}$ is about 0.49 percentage points near 5% and at most 1.12 percentage points. Figure 1 summarizes rejection rates and pointwise 95% Wilson intervals across all 24 scenarios.
+
+```{r}
+#| label: fig-rejection
+#| fig-width: 7.4
+#| fig-height: 4.05
+#| fig-cap: 'Empirical rejection rates of nominal 5% tests across all 24 scenarios with 95% Monte Carlo Wilson intervals. The dashed line marks 5%. The left column ($\rho = 0$) uses a zoomed vertical scale (0 to 0.20) to highlight small-$G$ differences between CR1 and CR3.'
+plot_rejection_rates(s)
+```
+
+Three clear patterns emerge from Figure 1:
+
+1. **OLS and HC3 break down under positive dependence.** When $\rho = 0$, OLS and HC3 stay close to nominal size (`r pct(min(ols_hc3_r0$rejection))` to `r pct(max(ols_hc3_r0$rejection))`). Once $\rho > 0$, both procedures severely overreject: at $m = 100$, rejection rates jump to `r pct(min(ols_hc3_r01_m100$rejection))`--`r pct(max(ols_hc3_r01_m100$rejection))` for $\rho = 0.1$ and `r pct(min(ols_hc3_r03_m100$rejection))`--`r pct(max(ols_hc3_r03_m100$rejection))` for $\rho = 0.3$. Because $z_g$ is constant within clusters, OLS understates the true standard error by approximately the Moulton factor $\sqrt{1 + (m-1)\rho}$. At $G = 100, m = 100, \rho = 0.3$, the theoretical factor is `r num(moulton_theory, 2)`, closely matching our empirical ratio of $\text{SD}(\hat{\beta}) / \overline{\text{SE}}_{\text{OLS}} = `r num(moulton_emp, 2)`$. Neither HC3 nor increasing $G$ repairs this distortion.
+2. **CR1 overrejects at small $G$, even when $\rho = 0$.** Across all six $G = 10$ scenarios, CR1 rejects `r pct(min(cr1_g10$rejection))` to `r pct(max(cr1_g10$rejection))` of the time; at $G = 20$, rejection remains `r pct(min(cr1_g20$rejection))` to `r pct(max(cr1_g20$rejection))`. Notably, at $\rho = 0, G = 20, m = 100$, CR1 rejects `r pct(cr1_g20_m100_r0$rejection)` while OLS stays near 5%. Under a balanced design with a pure regional regressor, scaling the variance of $\bar{u}_g$ by $\rho + (1-\rho)/m$ leaves the CR1 $t$-statistic distribution nearly invariant to $\rho$ and $m$, so CR1's finite-sample distortion depends primarily on $G$. Because continuous Gaussian $z_g$ produces high-leverage regions whose residuals are shrunk toward zero, CR1 systematically underestimates standard errors (e.g., $\overline{\text{SE}}_{\text{CR1}}/\text{SD}(\hat{\beta}) = `r num(cr1_g20_m100_r0$se_sd_ratio, 2)`$ at $G = 20, m = 100, \rho = 0$). By $G = 100$, CR1 improves to `r pct(min(cr1_g100$rejection))`--`r pct(max(cr1_g100$rejection))`, with minor fluctuations between $G = 50$ and $G = 100$ falling within Monte Carlo error.
+3. **CR3 largely resolves the small-$G$ distortion.** By dropping each region in turn to account for cluster leverage, CR3 cuts rejection rates to `r pct(min(cr3_g10$rejection))`--`r pct(max(cr3_g10$rejection))` at $G = 10$, `r pct(min(cr3_g20$rejection))`--`r pct(max(cr3_g20$rejection))` at $G = 20$, and `r pct(min(cr3_g100$rejection))`--`r pct(max(cr3_g100$rejection))` at $G = 100$. At $\rho = 0, G = 20, m = 100$, CR3 achieves `r pct(cr3_g20_m100_r0$rejection)` rejection with an SE-to-SD ratio of `r num(cr3_g20_m100_r0$se_sd_ratio, 2)`, substantially reducing the small-sample distortion of CR1.
+
+# Precision and Design Implications
+
+Table 1 compares average 95% confidence interval widths at $\rho = 0.3$ alongside the empirical standard deviation of $\hat{\beta}$. While OLS and HC3 produce much narrower intervals, those intervals suffer from severe undercoverage (below 30% when $m = 100$). Comparing valid cluster-robust intervals shows that adding loans within existing regions yields minimal precision gains once $\rho > 0$: at $G = 20$, increasing $m$ fivefold from 20 to 100 reduces $\text{SD}(\hat{\beta})$ only from `r num(cell(20, 20, 0.3, "CR3")$empirical_sd)` to `r num(cr3_g20_m100_r03$empirical_sd)` and shrinks CR3 width from `r num(cell(20, 20, 0.3, "CR3")$mean_width)` to `r num(cr3_g20_m100_r03$mean_width)`.
+
+```{r}
+#| label: tbl-width
+#| tbl-cap: 'Empirical SD of $\hat{\beta}$ and average 95% confidence interval widths at $\rho = 0.3$ (2,000 replications per row). Narrower OLS and HC3 intervals reflect severe undercoverage.'
+w <- reshape(
+  s[s$rho == 0.3, c("G", "m", "method", "mean_width")],
+  idvar = c("G", "m"), timevar = "method", direction = "wide"
+)
+emp <- unique(s[s$rho == 0.3, c("G", "m", "empirical_sd")])
+w <- merge(emp, w, by = c("G", "m"))
+w <- w[order(w$G, w$m), c("G", "m", "empirical_sd", "mean_width.OLS", "mean_width.HC3", "mean_width.CR1", "mean_width.CR3")]
+
+knitr::kable(
+  w,
+  digits = 3,
+  row.names = FALSE,
+  booktabs = TRUE,
+  escape = FALSE,
+  col.names = c("$G$", "$m$", "Emp. SD", "OLS", "HC3", "CR1", "CR3")
+)
+```
+
+Holding total loan count fixed at $n = 2{,}000$ highlights the core sampling trade-off. Moving from $(G, m) = (20, 100)$ to $(100, 20)$ cuts the CR3 interval width by more than half (from `r num(cr3_g20_m100_r03$mean_width)` to `r num(cr3_g100_m20_r03$mean_width)`) while keeping rejection near 5% (`r pct(cr3_g20_m100_r03$rejection)` vs. `r pct(cr3_g100_m20_r03$rejection)`), and improves CR1 rejection from `r pct(cr1_g20_m100_r03$rejection)` to `r pct(cr1_g100_m20_r03$rejection)`. Because the regional mean error has variance $\operatorname{Var}(\bar{u}_g) = \rho + (1 - \rho)/m$, additional loans within a region only average out idiosyncratic noise, whereas additional independent regions provide genuinely new information about the regional coefficient.
+
+# Conclusion
+
+In loan-level regressions with regional covariates, the number of independent regions governs both test calibration and estimation precision. Ignoring within-region dependence makes OLS and HC3 unreliable even with thousands of loans, in line with the Moulton design effect. Standard CR1 clustering resolves the large-$\rho$ breakdown, but its downward variance bias causes substantial overrejection when $G \le 20$, even under independent errors. The leave-one-cluster-out jackknife (CR3) substantially mitigates this small-$G$ distortion across all correlation levels while preserving accurate coverage at larger $G$. Because our simulation considers only balanced clusters, Gaussian errors, and a true null hypothesis, evaluating unbalanced cluster sizes, heavy-tailed shocks, and power under $\beta \ne 0$ remains outside the scope of this study.
+
+# References {.unnumbered}
+
+Cameron, A. C., and Miller, D. L. (2015). A practitioner's guide to cluster-robust inference. *Journal of Human Resources*, 50(2), 317--372. <https://doi.org/10.3368/jhr.50.2.317>
+
+MacKinnon, J. G., Nielsen, M. Ø., and Webb, M. D. (2023). Cluster-robust inference: A guide to empirical practice. *Journal of Econometrics*, 232(2), 272--299. <https://doi.org/10.1016/j.jeconom.2022.04.001>
+
+Zeileis, A., Köll, S., and Graham, N. (2020). Various versatile variances: An object-oriented implementation of clustered covariances in R. *Journal of Statistical Software*, 95(1), 1--36. <https://doi.org/10.18637/jss.v095.i01>
+
+Generative AI disclosure. OpenAI ChatGPT assisted with code debugging.

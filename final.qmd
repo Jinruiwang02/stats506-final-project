@@ -1,0 +1,125 @@
+---
+title: "Regional Dependence and Cluster-Robust Inference: Full Simulation Supplement"
+author: "Jinrui Wang"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-fold: show
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+**GitHub repository:** <https://github.com/Jinruiwang02/stats506-final-project>
+
+This supplement documents the full R implementation, 24-scenario summary tables, and numerical validation supporting the main PDF report (`report.pdf`).
+
+## Setup and simulation results
+
+All helper functions live in `R/functions.R` and plotting code lives in `R/figures.R`. If `results/summary.csv` is not present, rendering this file runs `run_analysis.R` automatically.
+
+```{r}
+#| label: setup
+library(knitr)
+library(sandwich)
+
+source("R/functions.R")
+options(skip_figure_export = TRUE)
+source("R/figures.R")
+
+methods <- c("OLS", "HC3", "CR1", "CR3")
+
+if (!file.exists("results/summary.csv")) {
+  source("run_analysis.R")
+}
+summary_df <- read.csv("results/summary.csv", stringsAsFactors = FALSE)
+grid <- read.csv("results/scenario_grid.csv", stringsAsFactors = FALSE)
+
+knitr::kable(
+  grid,
+  col.names = c("Regions (G)", "Loans/region (m)", "Correlation (rho)", "Seed"),
+  caption = "Full 24-scenario Monte Carlo design (2,000 replications each)."
+)
+```
+
+## Rejection rates across all 24 scenarios
+
+```{r}
+#| label: rejection-table
+rej_tab <- reshape(
+  summary_df[, c("G", "m", "rho", "method", "rejection")],
+  idvar = c("G", "m", "rho"), timevar = "method", direction = "wide"
+)
+rej_tab <- rej_tab[order(rej_tab$rho, rej_tab$m, rej_tab$G), ]
+rej_tab <- rej_tab[, c("G", "m", "rho", paste0("rejection.", methods))]
+rej_tab[, 4:7] <- 100 * rej_tab[, 4:7]
+
+knitr::kable(
+  rej_tab,
+  digits = 2,
+  row.names = FALSE,
+  col.names = c("G", "m", "rho", "OLS (%)", "HC3 (%)", "CR1 (%)", "CR3 (%)"),
+  caption = "Empirical rejection rates of nominal 5% two-sided tests."
+)
+```
+
+```{r}
+#| label: fig-rejection
+#| fig-width: 8.5
+#| fig-height: 5.5
+#| fig-cap: "Rejection rates across all 24 scenarios with 95% Wilson intervals. The left column (rho = 0) uses a zoomed y-axis (0 to 0.20) to highlight small-G differences between CR1 and CR3."
+plot_rejection_rates(summary_df)
+```
+
+## Standard error calibration (Mean SE / Empirical SD)
+
+Comparing each procedure's average estimated standard error against the empirical standard deviation of $\hat{\beta}$ explains both the OLS/HC3 breakdown (matching the Moulton factor $\sqrt{1 + (m-1)\rho}$) and CR1's downward bias at small $G$.
+
+```{r}
+#| label: se-ratio-table
+ratio_tab <- reshape(
+  summary_df[, c("G", "m", "rho", "method", "se_sd_ratio")],
+  idvar = c("G", "m", "rho"), timevar = "method", direction = "wide"
+)
+ratio_tab <- ratio_tab[order(ratio_tab$rho, ratio_tab$m, ratio_tab$G), ]
+ratio_tab <- ratio_tab[, c("G", "m", "rho", paste0("se_sd_ratio.", methods))]
+
+knitr::kable(
+  ratio_tab,
+  digits = 3,
+  row.names = FALSE,
+  col.names = c("G", "m", "rho", "OLS", "HC3", "CR1", "CR3"),
+  caption = "Ratio of average estimated SE to empirical SD of the OLS slope (1.000 indicates unbiased SE estimation)."
+)
+```
+
+## Confidence interval width
+
+```{r}
+#| label: width-table
+width_tab <- reshape(
+  summary_df[, c("G", "m", "rho", "method", "mean_width")],
+  idvar = c("G", "m", "rho"), timevar = "method", direction = "wide"
+)
+width_tab <- width_tab[order(width_tab$rho, width_tab$m, width_tab$G), ]
+width_tab <- width_tab[, c("G", "m", "rho", paste0("mean_width.", methods))]
+
+knitr::kable(
+  width_tab,
+  digits = 3,
+  row.names = FALSE,
+  col.names = c("G", "m", "rho", "OLS", "HC3", "CR1", "CR3"),
+  caption = "Average 95% confidence interval widths across all 24 scenarios."
+)
+```
+
+## Numerical validation
+
+```{r}
+#| label: validation
+source("validate.R")
+```
